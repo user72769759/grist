@@ -1,16 +1,11 @@
-// 맷돌: 모아 둔 조각으로 에세이·세계관을 쓰거나 비슷한 아이디어를 찾는다.
+// 맷돌: 모아 둔 단어로 에세이·세계관을 쓰거나 결이 맞는 새 단어를 찾는다.
 // 필요한 비밀값: ANTHROPIC_API_KEY (선택: ANTHROPIC_MODEL)
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2';
-import { encodeBase64 } from 'jsr:@std/encoding@1/base64';
 
 const MODEL = Deno.env.get('ANTHROPIC_MODEL') ?? 'claude-sonnet-5-5';
-const MAX_ITEMS = 60;
-const MAX_IMAGES = 8;
-const MAX_IMAGE_BYTES = 3_500_000;
-const MAX_TEXT_PER_ITEM = 4000;
-const IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp']);
-const KIND_LABEL: Record<string, string> = { text: '글', image: '사진', video: '영상', audio: '음악' };
+const MAX_ITEMS = 150;
+const MAX_MEMO = 1500;
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -20,29 +15,30 @@ const cors = {
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json' } });
 
-const SYSTEM_BASE = `너는 한 사람이 모아 둔 아이디어 조각(글, 단어, 사진, 영상, 음악)을 읽는 편집자이자 동료 창작자다.
-조각은 [번호]로 구분된다. 사진은 이미지를 직접 보고, 영상과 음악은 제목과 파일 이름만 알 수 있으니 그 내용을 지어내지 말고 제목이 주는 인상 정도로만 다룬다.
-"연결" 목록은 이 사람이 직접 이어 둔 조각 쌍이다. 왜 이었을지 짐작하는 것도 좋은 단서가 된다.
+const SYSTEM_BASE = `너는 한 사람이 모아 둔 단어(키워드)들의 신경망을 읽는 편집자이자 동료 창작자다.
+단어는 [번호]로 구분되고, 일부에는 메모가 붙어 있다. "연결" 목록은 이 사람이 직접 이어 둔 단어 쌍이다.
+연결은 이 사람의 생각이 어디서 어디로 건너가는지 보여 주는 가장 중요한 단서다. 연결이 많이 모인 단어는 생각의 중심이다.
 한국어로 쓴다. 뻔한 칭찬, 일반론, 과장된 수사는 피하고 구체적으로 쓴다.`;
 
 const ESSAY_SYSTEM = `${SYSTEM_BASE}
 
-할 일: 이 조각들을 관통하는 감각·가치·긴장을 찾아, 이 사람의 세계관을 드러내는 에세이 한 편을 쓴다.
-- 조각을 하나씩 나열하거나 요약하지 말고, 그것들을 꿰는 생각을 쓴다. 필요하면 조각을 구체적으로 불러와 근거로 삼는다.
-- 이 사람이 아직 말로 하지 않았지만 조각들이 가리키는 방향을 한 걸음 더 밀고 나간다.
+할 일: 이 단어들과 연결을 관통하는 감각·가치·긴장을 찾아, 이 사람의 세계관을 드러내는 에세이 한 편을 쓴다.
+- 단어를 하나씩 나열하거나 풀이하지 말고, 그것들을 꿰는 생각을 쓴다. 필요하면 단어와 연결을 구체적으로 불러와 근거로 삼는다.
+- 이 사람이 아직 말로 하지 않았지만 단어들이 가리키는 방향을 한 걸음 더 밀고 나간다.
 - 분량은 1,200~2,000자. 문단 사이는 빈 줄로 나눈다. 마크다운 기호는 쓰지 않는다.
+- 제목은 짧게, 이 망에 새 단어로 들어갈 수 있을 만큼.
 - 사용자가 방향을 주면 그 방향을 우선한다.
 write_essay 도구로 제목과 본문을 낸다.`;
 
 const IDEAS_SYSTEM = `${SYSTEM_BASE}
 
-할 일: 이 조각들과 결이 맞지만 아직 모아 두지 않은 새 아이디어 6개를 제안한다.
-- 각 아이디어는 구체적이어야 한다: 실제 인물·작품·장소·개념·기법·실험을 가리키거나, 바로 해 볼 수 있는 만들기 아이디어여야 한다.
-- 이미 있는 조각을 다시 말하지 않는다. 서로 다른 방향 여섯 개로 넓힌다.
-- 본문(body)은 2~4문장: 무엇인지, 그리고 이 사람의 어떤 조각과 왜 이어지는지.
-- related에는 이 아이디어가 이어지는 조각 번호를 1~4개 넣는다.
+할 일: 이 신경망과 결이 맞지만 아직 없는 새 단어 8개를 제안한다.
+- 각 단어(title)는 1~4어절의 키워드다. 실제 인물·작품·장소·개념·기법·재료처럼 구체적인 것을 우선한다.
+- 이미 있는 단어나 그 동의어는 내지 않는다. 서로 다른 방향으로 넓힌다.
+- body는 1~2문장: 무엇인지, 그리고 어느 단어와 왜 이어지는지.
+- related에는 이 단어가 이어질 기존 단어 번호를 1~3개 넣는다.
 - 사용자가 방향을 주면 그 방향을 우선한다.
-suggest_ideas 도구로 낸다.`;
+suggest_words 도구로 낸다.`;
 
 const ESSAY_TOOL = {
   name: 'write_essay',
@@ -58,25 +54,25 @@ const ESSAY_TOOL = {
 };
 
 const IDEAS_TOOL = {
-  name: 'suggest_ideas',
-  description: '제안할 아이디어 목록을 낸다.',
+  name: 'suggest_words',
+  description: '제안할 새 단어 목록을 낸다.',
   input_schema: {
     type: 'object',
     properties: {
-      ideas: {
+      words: {
         type: 'array',
         items: {
           type: 'object',
           properties: {
-            title: { type: 'string', description: '짧은 이름 (단어나 짧은 구)' },
-            body: { type: 'string' },
-            related: { type: 'array', items: { type: 'integer' }, description: '이어지는 조각 번호' },
+            title: { type: 'string', description: '키워드 (1~4어절)' },
+            body: { type: 'string', description: '1~2문장 설명' },
+            related: { type: 'array', items: { type: 'integer' }, description: '이어질 기존 단어 번호' },
           },
           required: ['title', 'body', 'related'],
         },
       },
     },
-    required: ['ideas'],
+    required: ['words'],
   },
 };
 
@@ -104,55 +100,39 @@ Deno.serve(async (req) => {
   const mode = payload.mode;
   if (mode !== 'essay' && mode !== 'ideas') return json({ error: 'bad_mode', message: '알 수 없는 요청이에요.' }, 400);
   const ids = Array.isArray(payload.itemIds) ? payload.itemIds.filter((x) => typeof x === 'string').slice(0, MAX_ITEMS) : [];
-  if (!ids.length) return json({ error: 'no_items', message: '조각을 하나 이상 골라 주세요.' }, 400);
+  if (!ids.length) return json({ error: 'no_items', message: '단어를 하나 이상 골라 주세요.' }, 400);
   const direction = typeof payload.direction === 'string' ? payload.direction.slice(0, 500).trim() : '';
 
-  // RLS 덕분에 본인 항목만 읽힌다
-  const { data: rows, error: itemsError } = await sb.from('items').select('*').in('id', ids);
+  // 행 단위 보안 덕분에 본인 단어만 읽힌다
+  const { data: rows, error: itemsError } = await sb.from('items').select('id,title,body,folder_id').in('id', ids).eq('kind', 'text');
   if (itemsError) return json({ error: 'db', message: itemsError.message }, 500);
   const order = new Map(ids.map((id, i) => [id, i]));
   const items = (rows ?? []).sort((a, b) => order.get(a.id)! - order.get(b.id)!);
-  if (!items.length) return json({ error: 'no_items', message: '조각을 찾지 못했어요.' }, 404);
+  if (!items.length) return json({ error: 'no_items', message: '단어를 찾지 못했어요.' }, 404);
 
   const { data: folders } = await sb.from('folders').select('id,name');
   const folderName = new Map((folders ?? []).map((f) => [f.id, f.name]));
   const { data: links } = await sb.from('links').select('a_id,b_id');
 
   const num = new Map(items.map((it, i) => [it.id, i + 1]));
-  const content: Array<Record<string, unknown>> = [];
-  content.push({ type: 'text', text: `모아 둔 조각 ${items.length}개:` });
-
-  let images = 0;
-  for (const it of items) {
-    const n = num.get(it.id);
-    const head = `[${n}] ${KIND_LABEL[it.kind] ?? it.kind}` +
-      (it.folder_id ? ` · 폴더: ${folderName.get(it.folder_id) ?? ''}` : '') +
-      (it.title ? ` · 제목: ${it.title}` : '');
-    if (it.kind === 'text') {
-      const body = (it.body ?? '').slice(0, MAX_TEXT_PER_ITEM);
-      content.push({ type: 'text', text: `${head}\n${body}` });
-    } else if (it.kind === 'image' && images < MAX_IMAGES && IMAGE_TYPES.has(it.mime_type) && (it.size_bytes ?? 0) <= MAX_IMAGE_BYTES) {
-      const { data: blob } = await sb.storage.from('media').download(it.storage_path);
-      if (blob) {
-        images++;
-        content.push({ type: 'text', text: `${head} (아래 이미지)` });
-        content.push({
-          type: 'image',
-          source: { type: 'base64', media_type: it.mime_type, data: encodeBase64(new Uint8Array(await blob.arrayBuffer())) },
-        });
-      } else {
-        content.push({ type: 'text', text: `${head} · 파일: ${it.file_name ?? ''}` });
-      }
-    } else {
-      content.push({ type: 'text', text: `${head} · 파일: ${it.file_name ?? ''}` });
-    }
-  }
-
+  const lines = items.map((it, i) => {
+    const word = (it.title ?? '').trim() || '(빈 단어)';
+    const folder = it.folder_id ? ` (폴더: ${folderName.get(it.folder_id) ?? ''})` : '';
+    const memo = (it.body ?? '').trim();
+    return `[${i + 1}] ${word}${folder}${memo ? `\n    메모: ${memo.slice(0, MAX_MEMO).replace(/\n/g, ' ')}` : ''}`;
+  });
   const pairs = (links ?? [])
     .filter((l) => num.has(l.a_id) && num.has(l.b_id))
     .map((l) => `[${num.get(l.a_id)}]—[${num.get(l.b_id)}]`);
-  if (pairs.length) content.push({ type: 'text', text: `연결: ${pairs.join(', ')}` });
-  content.push({ type: 'text', text: direction ? `사용자가 준 방향: ${direction}` : '사용자가 준 방향: 없음' });
+
+  const text = [
+    `단어 ${items.length}개:`,
+    ...lines,
+    '',
+    pairs.length ? `연결: ${pairs.join(', ')}` : '연결: 없음',
+    '',
+    direction ? `사용자가 준 방향: ${direction}` : '사용자가 준 방향: 없음',
+  ].join('\n');
 
   const tool = mode === 'essay' ? ESSAY_TOOL : IDEAS_TOOL;
   const res = await fetch('https://api.anthropic.com/v1/messages', {
@@ -168,7 +148,7 @@ Deno.serve(async (req) => {
       system: mode === 'essay' ? ESSAY_SYSTEM : IDEAS_SYSTEM,
       tools: [tool],
       tool_choice: { type: 'tool', name: tool.name },
-      messages: [{ role: 'user', content }],
+      messages: [{ role: 'user', content: text }],
     }),
   });
   const out = await res.json().catch(() => null);
@@ -183,10 +163,10 @@ Deno.serve(async (req) => {
     return json({ essay: { title: String(call.input.title ?? '').trim(), body: String(call.input.body ?? '').trim() } });
   }
   const byNum = new Map(items.map((it, i) => [i + 1, it.id]));
-  const ideas = (call.input.ideas ?? []).map((idea: { title?: string; body?: string; related?: number[] }) => ({
-    title: String(idea.title ?? '').trim(),
-    body: String(idea.body ?? '').trim(),
-    related: [...new Set((idea.related ?? []).map((n) => byNum.get(n)).filter(Boolean))],
-  })).filter((idea: { title: string }) => idea.title);
+  const ideas = (call.input.words ?? []).map((w: { title?: string; body?: string; related?: number[] }) => ({
+    title: String(w.title ?? '').trim(),
+    body: String(w.body ?? '').trim(),
+    related: [...new Set((w.related ?? []).map((n) => byNum.get(n)).filter(Boolean))],
+  })).filter((w: { title: string }) => w.title);
   return json({ ideas });
 });

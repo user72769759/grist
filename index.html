@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="theme-color" content="#f2efe7" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#151410" media="(prefers-color-scheme: dark)">
   <title>grist</title>
@@ -12,14 +12,13 @@
   <script type="module" src="js/app.js"></script>
 </head>
 <body>
-  <!-- 처음 불러오는 동안 -->
   <div id="boot" class="boot"><span class="brand">grist<i></i></span></div>
 
   <!-- 로그인 -->
   <section id="auth" class="auth" hidden>
     <form id="authForm" class="auth-card" novalidate>
       <h1 class="brand brand-lg">grist<i></i></h1>
-      <p class="auth-lede">글, 사진, 영상, 음악으로 떠오른 생각을 쌓아 두는 곳</p>
+      <p class="auth-lede">떠오른 단어를 쌓고 잇는 곳</p>
       <label class="field">
         <span>이메일</span>
         <input id="authEmail" type="email" autocomplete="email" required>
@@ -62,7 +61,10 @@
         <button id="menuBtn" class="icon-btn mobile-only" type="button" aria-label="폴더 열기">
           <svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
         </button>
-        <h1 id="viewTitle" class="view-title"></h1>
+        <div class="title-wrap">
+          <h1 id="viewTitle" class="view-title"></h1>
+          <span id="viewCount" class="view-count"></span>
+        </div>
         <div id="folderActions" class="folder-actions" hidden>
           <button id="renameFolderBtn" class="icon-btn" type="button" aria-label="폴더 이름 바꾸기" title="이름 바꾸기">
             <svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4"/></svg>
@@ -72,84 +74,58 @@
           </button>
         </div>
         <div class="spacer"></div>
-        <div class="mode-toggle" role="group" aria-label="보기 방식">
-          <button type="button" data-mode="graph" aria-label="망으로 보기" title="망으로 보기">
-            <svg viewBox="0 0 24 24"><circle cx="6" cy="7" r="2.2"/><circle cx="18" cy="6" r="2.2"/><circle cx="12" cy="18" r="2.2"/><path d="M8 7.5l8-1M7.2 9l3.8 7M16.9 8l-3.8 8"/></svg>
-          </button>
-          <button type="button" data-mode="grid" aria-label="카드로 보기" title="카드로 보기">
-            <svg viewBox="0 0 24 24"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg>
-          </button>
-        </div>
-        <button id="aiBtn" class="btn mill-btn" type="button" title="담은 조각으로 에세이를 쓰거나 비슷한 아이디어 찾기">
-          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2"/><path d="M12 4v6M12 14v6"/></svg>
-          <span class="desktop-only">맷돌</span><span id="trayCount" class="tray-count" hidden></span>
+        <button id="copyBtn" class="btn" type="button" title="이 망의 모든 단어를 텍스트로 복사">
+          <svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>
+          <span class="btn-label">단어 복사</span>
         </button>
-        <div class="add-actions desktop-only">
-          <button id="newTextBtn" class="btn" type="button">
-            <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>글 쓰기
-          </button>
-          <label for="fileInput" class="btn primary">
-            <svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg>올리기
-          </label>
-        </div>
+        <button id="aiBtn" class="btn mill-btn" type="button" title="담은 단어로 에세이를 쓰거나 비슷한 단어 찾기">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2"/><path d="M12 4v6M12 14v6"/></svg>
+          <span class="btn-label">맷돌</span><span id="trayCount" class="tray-count" hidden></span>
+        </button>
       </header>
 
-      <div id="filters" class="filters" role="tablist" aria-label="종류"></div>
-
-      <section id="grid" class="grid" aria-live="polite"></section>
-
-      <section id="graphWrap" class="graph-wrap" hidden>
+      <section id="graphWrap" class="graph-wrap">
         <div id="graph" class="graph"></div>
+        <div id="empty" class="empty" hidden></div>
         <div class="graph-ui graph-tools">
           <button id="graphZoomIn" class="icon-btn" type="button" aria-label="확대"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
           <button id="graphZoomOut" class="icon-btn" type="button" aria-label="축소"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
           <button id="graphFit" class="icon-btn" type="button" aria-label="전체 보기"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
         </div>
         <div id="linkHint" class="graph-ui link-hint" hidden>
-          <span>이을 조각을 누르세요</span>
+          <span>이을 단어를 누르세요</span>
           <button id="linkCancel" class="link-btn" type="button">그만</button>
         </div>
-        <div id="graphPanel" class="graph-ui graph-panel" hidden></div>
+        <div class="graph-ui dock">
+          <div id="graphPanel" class="graph-panel" hidden></div>
+          <form id="addForm" class="add-bar" autocomplete="off">
+            <div id="addTarget" class="add-target" hidden></div>
+            <div class="add-row">
+              <input id="addInput" class="add-input" placeholder="단어를 적고 Enter · 쉼표로 여러 개" maxlength="400" enterkeyhint="done">
+              <button id="addSubmit" class="add-btn" type="submit" aria-label="추가">
+                <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+              </button>
+            </div>
+          </form>
+        </div>
       </section>
-      <div id="empty" class="empty" hidden></div>
-
-      <div id="dropOverlay" class="drop-overlay" hidden>
-        <div>여기에 놓으면 올려요</div>
-      </div>
     </main>
-
-    <!-- 모바일 추가 버튼 -->
-    <div class="fab-wrap mobile-only">
-      <div id="addMenu" class="add-menu" hidden>
-        <button id="fabText" type="button">
-          <svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16v4z"/></svg>글 쓰기
-        </button>
-        <label for="fileInput">
-          <svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg>사진·영상·음악 올리기
-        </label>
-      </div>
-      <button id="fab" class="fab" type="button" aria-label="추가" aria-expanded="false">
-        <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
-      </button>
-    </div>
-
-    <input id="fileInput" type="file" multiple accept="image/*,video/*,audio/*" hidden>
   </div>
 
-  <!-- 글 편집 -->
-  <dialog id="editorDialog" class="sheet">
+  <!-- 단어 고치기 -->
+  <dialog id="editorDialog" class="sheet editor-sheet">
     <form id="editorForm" class="sheet-inner">
       <header class="sheet-head">
         <button type="button" class="icon-btn" data-dismiss aria-label="닫기">
           <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
         </button>
-        <span class="tag">글</span>
+        <span class="tag">단어</span>
         <div class="spacer"></div>
         <button type="submit" id="editorSave" class="btn primary">저장</button>
       </header>
       <div class="sheet-body editor-body">
-        <input id="editorTitle" class="title-input" placeholder="제목" maxlength="200" autocomplete="off">
-        <textarea id="editorText" class="editor-text" placeholder="떠오른 생각을 적어 두세요"></textarea>
+        <input id="editorTitle" class="title-input" placeholder="단어" maxlength="200" autocomplete="off">
+        <textarea id="editorText" class="editor-text" placeholder="메모 (선택)"></textarea>
       </div>
       <footer class="sheet-foot">
         <button type="button" id="editorMove" class="chip-btn">
@@ -161,31 +137,25 @@
     </form>
   </dialog>
 
-  <!-- 이미지·영상·음악 보기 -->
-  <dialog id="viewerDialog" class="sheet viewer">
-    <div class="sheet-inner">
-      <header class="sheet-head">
-        <button type="button" class="icon-btn" data-dismiss aria-label="닫기">
-          <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
-        </button>
-        <span id="viewerKind" class="tag"></span>
-        <div class="spacer"></div>
-        <button type="button" id="viewerDownload" class="btn">
-          <svg viewBox="0 0 24 24"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></svg>원본
-        </button>
-      </header>
-      <div id="viewerStage" class="stage"></div>
-      <div class="sheet-body viewer-info">
-        <input id="viewerTitle" class="title-input" placeholder="제목" maxlength="200" autocomplete="off">
-        <p id="viewerMeta" class="muted small"></p>
+  <!-- 단어 복사 -->
+  <dialog id="copyDialog" class="modal copy-modal">
+    <div class="modal-inner">
+      <div class="copy-head">
+        <h2 class="modal-title">단어 복사</h2>
+        <span id="copyCount" class="muted small"></span>
       </div>
-      <footer class="sheet-foot">
-        <button type="button" id="viewerMove" class="chip-btn">
-          <svg viewBox="0 0 24 24"><path d="M3 7h6l2 2h10v10H3z"/></svg><span id="viewerFolder"></span>
+      <div id="copyFormats" class="segmented" role="radiogroup" aria-label="형식">
+        <button type="button" data-format="comma" role="radio">쉼표로</button>
+        <button type="button" data-format="lines" role="radio">줄마다</button>
+        <button type="button" data-format="links" role="radio">연결까지</button>
+      </div>
+      <textarea id="copyText" class="copy-text" readonly spellcheck="false"></textarea>
+      <div class="modal-actions">
+        <button type="button" class="btn" data-dismiss>닫기</button>
+        <button type="button" id="copyDo" class="btn primary">
+          <svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>복사하기
         </button>
-        <div class="spacer"></div>
-        <button type="button" id="viewerDelete" class="btn danger-ghost">삭제</button>
-      </footer>
+      </div>
     </div>
   </dialog>
 
@@ -225,10 +195,6 @@
     </form>
   </dialog>
 
-  <div id="progress" class="progress" hidden>
-    <div class="progress-bar"><i id="progressFill"></i></div>
-    <span id="progressText"></span>
-  </div>
   <div id="toast" class="toast" role="status" hidden></div>
 </body>
 </html>

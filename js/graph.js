@@ -97,7 +97,7 @@ export function createGraph(root, opts) {
     } else if (changed && !userMoved) {
       fitPending = true;
     }
-    heat(fresh || refit ? alpha : changed ? 0.5 : 0.15);
+    heat(fresh || refit ? alpha : changed ? 0.3 : 0.1);
     paint();
     applyMarks();
   }
@@ -201,12 +201,14 @@ export function createGraph(root, opts) {
       x0 = Math.min(x0, p.x - p.w / 2); x1 = Math.max(x1, p.x + p.w / 2);
       y0 = Math.min(y0, p.y - p.h / 2); y1 = Math.max(y1, p.y + p.h / 2);
     }
-    const pad = rect.width < 600 ? 28 : 64;
-    const k = clamp(Math.min((rect.width - pad * 2) / (x1 - x0 || 1), (rect.height - pad * 2) / (y1 - y0 || 1)), 0.2, 1.25);
+    const pad = rect.width < 600 ? 24 : 64;
+    const bottom = opts.bottomInset ?? 0; // 아래 입력창 자리
+    const usableH = Math.max(120, rect.height - bottom);
+    const k = clamp(Math.min((rect.width - pad * 2) / (x1 - x0 || 1), (usableH - pad * 2) / (y1 - y0 || 1)), 0.2, 1.3);
     const target = {
       k,
       x: rect.width / 2 - ((x0 + x1) / 2) * k,
-      y: rect.height / 2 - ((y0 + y1) / 2) * k,
+      y: usableH / 2 - ((y0 + y1) / 2) * k,
     };
     animateView(target, animate);
     userMoved = false;
@@ -218,6 +220,22 @@ export function createGraph(root, opts) {
     const rect = root.getBoundingClientRect();
     const k = Math.max(view.k, 0.9);
     animateView({ k, x: rect.width / 2 - p.x * k, y: rect.height / 2.4 - p.y * k }, true);
+  }
+
+  // 아래 창에 가려진 점을 보이는 곳으로 옮기기
+  function reveal(id, bottomPx = 0) {
+    const p = nodes.get(id);
+    if (!p) return;
+    const rect = root.getBoundingClientRect();
+    const sx = p.x * view.k + view.x;
+    const sy = p.y * view.k + view.y;
+    const visibleH = rect.height - bottomPx;
+    if (sy > 48 && sy < visibleH - 36 && sx > 40 && sx < rect.width - 40) return;
+    animateView({
+      k: view.k,
+      x: sx < 40 || sx > rect.width - 40 ? rect.width / 2 - p.x * view.k : view.x,
+      y: visibleH / 2 - p.y * view.k,
+    }, true);
   }
 
   let viewAnim = 0;
@@ -426,6 +444,7 @@ export function createGraph(root, opts) {
     fit: () => fit(true),
     zoomBy,
     focus,
+    reveal,
     setSelected(id) { selected = id; applyMarks(); },
     setLinkFrom(id) { linkFrom = id; applyMarks(); },
     setMarked(set) { marked = new Set(set); applyMarks(); },
