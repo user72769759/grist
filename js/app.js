@@ -1,5 +1,6 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
+import { createGraph } from './graph.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
 
@@ -23,9 +24,21 @@ const state = {
   items: [],
   view: 'all', // 'all' | 'unsorted' | 폴더 id
   filter: 'all', // 'all' | kind
+  links: [], // { a_id, b_id, origin }
   urls: new Map(), // storage_path -> 서명 URL
   urlsAt: 0,
+  mode: readPref('grist.mode', 'graph'), // 'graph' | 'grid'
+  tray: new Set(), // 맷돌에 담은 항목 id
+  selected: null, // 망에서 고른 점 id
+  linkFrom: null, // 잇기 시작한 항목 id
 };
+
+function readPref(key, fallback) {
+  try { return localStorage.getItem(key) || fallback; } catch { return fallback; }
+}
+function writePref(key, value) {
+  try { localStorage.setItem(key, value); } catch { /* 저장 못 해도 괜찮음 */ }
+}
 
 /* ---------- 작은 도구들 ---------- */
 
@@ -315,6 +328,10 @@ function applySession(session) {
   } else {
     state.folders = [];
     state.items = [];
+    state.links = [];
+    state.tray.clear();
+    state.selected = null;
+    state.linkFrom = null;
     state.urls.clear();
     state.view = 'all';
     state.filter = 'all';
@@ -325,15 +342,18 @@ function applySession(session) {
 
 async function loadAll() {
   $('#grid').classList.add('loading');
-  const [f, i] = await Promise.all([
+  const [f, i, l] = await Promise.all([
     sb.from('folders').select('*'),
     sb.from('items').select('*').order('created_at', { ascending: false }),
+    sb.from('links').select('*'),
   ]);
   $('#grid').classList.remove('loading');
   if (f.error) return fail('폴더를 불러오지 못했어요', f.error);
   if (i.error) return fail('항목을 불러오지 못했어요', i.error);
+  if (l.error) console.error('연결을 불러오지 못했어요', l.error);
   state.folders = f.data;
   state.items = i.data;
+  state.links = l.data || [];
   await refreshUrls(true);
   render();
 }
@@ -422,6 +442,7 @@ async function deleteFolder(folder) {
       const { error } = await sb.from('items').delete().eq('folder_id', folder.id);
       if (error) throw error;
       state.items = state.items.filter((it) => it.folder_id !== folder.id);
+      forgetItems(inside.map((it) => it.id));
       if (paths.length) await removeStorage(paths).catch((err) => console.error('파일 정리 실패', err));
     }
     const { error } = await sb.from('folders').delete().eq('id', folder.id);
@@ -460,6 +481,7 @@ async function deleteItem(item) {
     state.urls.delete(item.storage_path);
   }
   state.items = state.items.filter((it) => it.id !== item.id);
+  forgetItems([item.id]);
   render();
   toast('삭제했어요');
   return true;
@@ -683,7 +705,17 @@ function render() {
   }
   renderNav();
   renderHeader();
-  renderGrid();
+  const graphMode = state.mode === 'graph';
+  document.body.classList.toggle('mode-graph', graphMode);
+  document.querySelectorAll('.mode-toggle [data-mode]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.mode === state.mode);
+    b.setAttribute('aria-pressed', String(b.dataset.mode === state.mode));
+  });
+  $('#grid').hidden = graphMode;
+  $('#graphWrap').hidden = !graphMode;
+  if (graphMode) renderGraph();
+  else renderGrid();
+  updateTrayUI();
 }
 
 function renderNav() {
@@ -755,13 +787,22 @@ function card(item) {
   if (state.view === 'all') sub.push(folderName(item.folder_id));
   sub.push(fmtDate(item.updated_at));
 
+  const picked = state.tray.has(item.id);
+  thumb.append(h('button', {
+    type: 'button',
+    class: `card-pick${picked ? ' on' : ''}`,
+    'aria-label': picked ? '맷돌에서 빼기' : '맷돌에 담기',
+    title: picked ? '맷돌에서 빼기' : '맷돌에 담기',
+    onclick: (e) => { e.stopPropagation(); toggleTray(item.id); },
+  }, svgIcon(picked ? ICON.check : ICON.plus)));
+
   return h('article', {
-    class: `card kind-${item.kind}`,
+    class: `card kind-${item.kind}${picked ? ' picked' : ''}`,
     tabindex: '0',
     draggable: 'true',
     dataset: { id: item.id },
     onclick: () => openItem(item),
-    onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openItem(item); } },
+    onkeydown: (e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openItem(item); } },
     ondragstart: (e) => {
       e.dataTransfer.setData(ITEM_DRAG, item.id);
       e.dataTransfer.effectAllowed = 'move';
@@ -777,9 +818,10 @@ function card(item) {
     h('h3', { class: 'card-title' }, displayTitle(item))));
 }
 
-function renderGrid() {
-  const items = state.items.filter(inView).filter((it) => state.filter === 'all' || it.kind === state.filter);
-  $('#grid').replaceChildren(...items.map(card));
+const visibleItems = () =>
+  state.items.filter(inView).filter((it) => state.filter === 'all' || it.kind === state.filter);
+
+function renderEmpty(items) {
   const empty = $('#empty');
   empty.hidden = items.length > 0;
   if (!items.length) {
@@ -792,10 +834,522 @@ function renderGrid() {
   }
 }
 
+function renderGrid() {
+  const items = visibleItems();
+  $('#grid').replaceChildren(...items.map(card));
+  renderEmpty(items);
+}
+
 function openItem(item) {
   if (item.kind === 'text') openEditor(item);
   else openViewer(item);
 }
+
+/* ---------- 연결(망) ---------- */
+
+const pairOf = (x, y) => (x < y ? [x, y] : [y, x]);
+const findLink = (x, y) => {
+  const [a, b] = pairOf(x, y);
+  return state.links.find((l) => l.a_id === a && l.b_id === b);
+};
+const neighborsOf = (id) =>
+  state.links
+    .filter((l) => l.a_id === id || l.b_id === id)
+    .map((l) => state.items.find((it) => it.id === (l.a_id === id ? l.b_id : l.a_id)))
+    .filter(Boolean);
+
+function forgetItems(ids) {
+  const gone = new Set(ids);
+  state.links = state.links.filter((l) => !gone.has(l.a_id) && !gone.has(l.b_id));
+  for (const id of ids) state.tray.delete(id);
+  if (gone.has(state.selected)) state.selected = null;
+  if (gone.has(state.linkFrom)) state.linkFrom = null;
+}
+
+async function toggleLink(x, y) {
+  if (x === y) return;
+  const existing = findLink(x, y);
+  if (existing) {
+    const { error } = await sb.from('links').delete().eq('id', existing.id);
+    if (error) return fail('연결을 끊지 못했어요', error);
+    state.links = state.links.filter((l) => l !== existing);
+    toast('연결을 끊었어요');
+  } else {
+    const [a_id, b_id] = pairOf(x, y);
+    const { data, error } = await sb.from('links').insert({ a_id, b_id }).select().single();
+    if (error) return fail('잇지 못했어요', error);
+    state.links.push(data);
+    toast('이었어요');
+  }
+  render();
+}
+
+async function addLinks(pairs, origin = 'ai') {
+  const rows = [];
+  const seen = new Set();
+  for (const [x, y] of pairs) {
+    if (x === y || findLink(x, y)) continue;
+    const [a_id, b_id] = pairOf(x, y);
+    const key = `${a_id}|${b_id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    rows.push({ a_id, b_id, origin });
+  }
+  if (!rows.length) return;
+  const { data, error } = await sb.from('links')
+    .upsert(rows, { onConflict: 'a_id,b_id', ignoreDuplicates: true }).select();
+  if (error) return fail('연결을 저장하지 못했어요', error);
+  state.links.push(...(data || []));
+}
+
+/* ---------- 망 화면 ---------- */
+
+let graph = null;
+let lastGraphView = null;
+
+function graphNode(n) {
+  if (n.type === 'hub') {
+    return h('div', { class: 'gn-hub' }, h('i'), h('span', {}, n.label));
+  }
+  const item = n.item;
+  const title = displayTitle(item);
+  const url = item.storage_path ? state.urls.get(item.storage_path) : null;
+  if (item.kind === 'text') {
+    return h('div', { class: 'gn gn-text' }, h('span', {}, title));
+  }
+  if (item.kind === 'audio') {
+    return h('div', { class: 'gn gn-audio' },
+      h('div', { class: 'gn-disc' }, h('div', { class: 'wave' }, hashBars(item.id, 9).map((v) => h('i', { style: `--h:${v}` })))),
+      h('span', { class: 'gn-cap' }, title));
+  }
+  const media = item.kind === 'image'
+    ? (url ? h('img', { src: url, alt: '', draggable: 'false', loading: 'lazy' }) : null)
+    : (url ? h('video', { src: `${url}#t=0.1`, preload: 'metadata', muted: true, playsinline: true }) : null);
+  return h('div', { class: `gn gn-media gn-${item.kind}` },
+    h('div', { class: 'gn-thumb' }, media,
+      item.kind === 'video' ? h('span', { class: 'play' }, svgIcon('M8 5v14l11-7z')) : null),
+    h('span', { class: 'gn-cap' }, title));
+}
+
+function graphData(items) {
+  const ids = new Set(items.map((it) => it.id));
+  const nodes = [];
+  const edges = [];
+  const hubs = state.view === 'all'
+    ? sortedFolders().filter((f) => items.some((it) => it.folder_id === f.id))
+    : state.folders.filter((f) => f.id === state.view);
+  const R = hubs.length > 1 ? 160 + hubs.length * 40 : 0;
+  hubs.forEach((f, i) => {
+    const a = (i / hubs.length) * Math.PI * 2 - Math.PI / 2;
+    nodes.push({ id: `hub:${f.id}`, type: 'hub', label: f.name, folderId: f.id, x0: Math.cos(a) * R, y0: Math.sin(a) * R });
+  });
+  const hubIds = new Set(hubs.map((f) => f.id));
+  for (const item of items) {
+    nodes.push({ id: item.id, type: 'item', item });
+    if (item.folder_id && hubIds.has(item.folder_id)) {
+      edges.push({ source: `hub:${item.folder_id}`, target: item.id, type: 'hub' });
+    }
+  }
+  for (const l of state.links) {
+    if (ids.has(l.a_id) && ids.has(l.b_id)) {
+      edges.push({ source: l.a_id, target: l.b_id, type: l.origin === 'ai' ? 'ai' : 'link' });
+    }
+  }
+  return { nodes, edges };
+}
+
+function ensureGraph() {
+  if (graph) return graph;
+  graph = createGraph($('#graph'), {
+    renderNode: graphNode,
+    onTap: (id) => {
+      if (state.linkFrom) {
+        if (id && !id.startsWith('hub:') && id !== state.linkFrom) {
+          const from = state.linkFrom;
+          state.linkFrom = null;
+          state.selected = from;
+          toggleLink(from, id);
+        } else if (!id) {
+          endLinking();
+        }
+        return;
+      }
+      state.selected = id;
+      graph.setSelected(id);
+      renderPanel();
+    },
+    onOpen: (id) => {
+      if (id.startsWith('hub:')) {
+        state.view = id.slice(4);
+        state.selected = null;
+        render();
+        return;
+      }
+      const item = state.items.find((it) => it.id === id);
+      if (item) openItem(item);
+    },
+  });
+  return graph;
+}
+
+function renderGraph() {
+  const items = visibleItems();
+  renderEmpty(items);
+  $('#graphWrap').classList.toggle('is-empty', !items.length);
+  const g = ensureGraph();
+  if (state.selected && !state.selected.startsWith('hub:') && !items.some((it) => it.id === state.selected)) {
+    state.selected = null;
+  }
+  const viewKey = `${state.view}|${state.filter}`;
+  g.setData(graphData(items), { refit: viewKey !== lastGraphView });
+  lastGraphView = viewKey;
+  g.setSelected(state.selected);
+  g.setLinkFrom(state.linkFrom);
+  g.setMarked(state.tray);
+  $('#linkHint').hidden = !state.linkFrom;
+  renderPanel();
+}
+
+function endLinking() {
+  state.linkFrom = null;
+  graph?.setLinkFrom(null);
+  $('#linkHint').hidden = true;
+  renderPanel();
+}
+
+function selectNode(id) {
+  state.selected = id;
+  graph?.setSelected(id);
+  graph?.focus(id);
+  renderPanel();
+}
+
+function renderPanel() {
+  const panel = $('#graphPanel');
+  const id = state.selected;
+  if (!id || state.mode !== 'graph' || state.linkFrom) { panel.hidden = true; return; }
+
+  const close = h('button', {
+    type: 'button', class: 'icon-btn sm panel-close', 'aria-label': '닫기',
+    onclick: () => { state.selected = null; graph?.setSelected(null); renderPanel(); },
+  }, svgIcon('M6 6l12 12M18 6L6 18'));
+
+  if (id.startsWith('hub:')) {
+    const folder = state.folders.find((f) => f.id === id.slice(4));
+    if (!folder) { panel.hidden = true; return; }
+    const count = state.items.filter((it) => it.folder_id === folder.id).length;
+    panel.replaceChildren(
+      h('div', { class: 'panel-head' },
+        h('span', { class: 'tag' }, '폴더'),
+        h('strong', { class: 'panel-title ellipsis' }, folder.name),
+        close),
+      h('p', { class: 'muted small' }, `조각 ${count}개`),
+      h('div', { class: 'panel-actions' },
+        h('button', {
+          type: 'button', class: 'btn primary',
+          onclick: () => { state.view = folder.id; state.selected = null; render(); },
+        }, '폴더 열기'),
+        h('button', {
+          type: 'button', class: 'btn',
+          onclick: () => {
+            state.items.filter((it) => it.folder_id === folder.id).forEach((it) => state.tray.add(it.id));
+            updateTrayUI();
+            toast(`'${folder.name}' 조각을 맷돌에 담았어요`);
+          },
+        }, '전부 맷돌에 담기')),
+    );
+    panel.hidden = false;
+    return;
+  }
+
+  const item = state.items.find((it) => it.id === id);
+  if (!item) { panel.hidden = true; return; }
+  const picked = state.tray.has(item.id);
+  const near = neighborsOf(item.id);
+
+  panel.replaceChildren(
+    h('div', { class: 'panel-head' },
+      h('span', { class: `tag tag-${item.kind}` }, KIND_LABEL[item.kind]),
+      h('strong', { class: 'panel-title ellipsis' }, displayTitle(item)),
+      close),
+    h('p', { class: 'muted small' }, `${folderName(item.folder_id)} · ${fmtDate(item.updated_at)}`),
+    h('div', { class: 'panel-actions' },
+      h('button', { type: 'button', class: 'btn primary', onclick: () => openItem(item) }, '열기'),
+      h('button', {
+        type: 'button', class: 'btn',
+        onclick: () => {
+          state.linkFrom = item.id;
+          graph.setLinkFrom(item.id);
+          $('#linkHint').hidden = false;
+          renderPanel();
+        },
+      }, svgIcon('M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1'), '잇기'),
+      h('button', {
+        type: 'button', class: `btn${picked ? ' on' : ''}`,
+        onclick: () => toggleTray(item.id),
+      }, svgIcon(picked ? ICON.check : ICON.plus), picked ? '담음' : '맷돌에 담기')),
+    near.length
+      ? h('div', { class: 'panel-links' },
+        h('p', { class: 'panel-label' }, `이어진 조각 ${near.length}`),
+        h('div', { class: 'chips' }, near.map((n) =>
+          h('span', { class: 'chip' },
+            h('button', { type: 'button', class: 'chip-main', onclick: () => selectNode(n.id) },
+              h('span', { class: `dot dot-${n.kind}` }), h('span', { class: 'ellipsis' }, displayTitle(n))),
+            h('button', {
+              type: 'button', class: 'chip-x', 'aria-label': '연결 끊기', title: '연결 끊기',
+              onclick: () => toggleLink(item.id, n.id),
+            }, svgIcon('M6 6l12 12M18 6L6 18'))))))
+      : h('p', { class: 'panel-label muted' }, '아직 이어진 조각이 없어요. 잇기를 눌러 연결해 보세요.'),
+  );
+  panel.hidden = false;
+}
+
+$('#linkCancel').addEventListener('click', endLinking);
+$('#graphFit').addEventListener('click', () => graph?.fit());
+$('#graphZoomIn').addEventListener('click', () => graph?.zoomBy(1.25));
+$('#graphZoomOut').addEventListener('click', () => graph?.zoomBy(0.8));
+document.querySelectorAll('.mode-toggle [data-mode]').forEach((b) =>
+  b.addEventListener('click', () => {
+    if (state.mode === b.dataset.mode) return;
+    state.mode = b.dataset.mode;
+    writePref('grist.mode', state.mode);
+    state.linkFrom = null;
+    render();
+  }));
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && state.linkFrom && !document.querySelector('dialog[open]')) endLinking();
+});
+
+/* ---------- 맷돌: 담기 ---------- */
+
+function toggleTray(id) {
+  if (state.tray.has(id)) state.tray.delete(id);
+  else state.tray.add(id);
+  updateTrayUI();
+}
+
+function updateTrayUI() {
+  const n = state.tray.size;
+  $('#trayCount').textContent = String(n);
+  $('#trayCount').hidden = !n;
+  $('#aiBtn').classList.toggle('has-tray', n > 0);
+  graph?.setMarked(state.tray);
+  document.querySelectorAll('.card').forEach((c) => {
+    const on = state.tray.has(c.dataset.id);
+    c.classList.toggle('picked', on);
+    const btn = c.querySelector('.card-pick');
+    if (btn && btn.classList.contains('on') !== on) {
+      btn.classList.toggle('on', on);
+      btn.replaceChildren(svgIcon(on ? ICON.check : ICON.plus));
+      btn.setAttribute('aria-label', on ? '맷돌에서 빼기' : '맷돌에 담기');
+      btn.title = btn.getAttribute('aria-label');
+    }
+  });
+  if (state.mode === 'graph') renderPanel();
+}
+
+/* ---------- 맷돌: AI ---------- */
+
+const AI_MAX = 60;
+const aiDlg = $('#aiDialog');
+const ai = { sources: [], direction: '', busy: false, fromTray: false };
+
+function aiSources() {
+  if (state.tray.size) {
+    return { fromTray: true, items: state.items.filter((it) => state.tray.has(it.id)).slice(0, AI_MAX) };
+  }
+  return { fromTray: false, items: visibleItems().slice(0, AI_MAX) };
+}
+
+function sourceChips(items, limit = 24) {
+  const shown = items.slice(0, limit);
+  return h('div', { class: 'chips' },
+    shown.map((it) => h('span', { class: 'chip static' },
+      h('span', { class: `dot dot-${it.kind}` }), h('span', { class: 'ellipsis' }, displayTitle(it)))),
+    items.length > limit ? h('span', { class: 'chip static muted' }, `외 ${items.length - limit}개`) : null);
+}
+
+function openAi() {
+  const { fromTray, items } = aiSources();
+  if (!items.length) {
+    toast('먼저 글이나 사진 같은 조각을 모아 주세요');
+    return;
+  }
+  ai.sources = items;
+  ai.fromTray = fromTray;
+  renderAiSetup();
+  $('#aiClearTray').hidden = !state.tray.size;
+  aiDlg.showModal();
+}
+
+function renderAiSetup() {
+  const items = ai.sources;
+  const direction = h('textarea', {
+    id: 'aiDirection', class: 'ai-direction', rows: '2',
+    placeholder: '방향이 있다면 적어 주세요 (예: 근미래 SF 세계관으로, 짧은 선언문처럼)',
+  });
+  direction.value = ai.direction;
+  direction.addEventListener('input', () => { ai.direction = direction.value; });
+
+  const option = (mode, title, desc, icon) =>
+    h('button', { type: 'button', class: 'ai-option', onclick: () => runAi(mode) },
+      h('span', { class: 'ai-option-icon' }, svgIcon(icon)),
+      h('span', { class: 'ai-option-text' }, h('strong', {}, title), h('span', { class: 'muted small' }, desc)));
+
+  $('#aiBody').replaceChildren(
+    h('p', { class: 'ai-lede' }, ai.fromTray
+      ? `담은 조각 ${items.length}개를 갈아요.`
+      : `담은 조각이 없어서 지금 화면의 조각 ${items.length}개를 갈아요. 카드의 +나 망에서 '맷돌에 담기'로 고를 수 있어요.`),
+    sourceChips(items),
+    h('label', { class: 'ai-field' }, h('span', { class: 'panel-label' }, '방향'), direction),
+    h('div', { class: 'ai-options' },
+      option('essay', '에세이 · 세계관 쓰기', '조각들을 관통하는 생각을 한 편의 글로 엮어요', 'M4 20h4L19 9l-4-4L4 16v4z'),
+      option('ideas', '비슷한 아이디어 찾기', '결이 맞지만 아직 모으지 않은 아이디어를 찾아요', 'M12 3v3M12 18v3M3 12h3M18 12h3M6 6l2 2M16 16l2 2M6 18l2-2M16 8l2-2')),
+    h('p', { class: 'muted small ai-note' }, '사진은 내용까지 읽고, 영상과 음악은 제목과 파일 이름만 참고해요.'),
+  );
+}
+
+function renderAiLoading(mode) {
+  $('#aiBody').replaceChildren(
+    h('div', { class: 'ai-loading' },
+      h('div', { class: 'mill' }, h('i'), h('i'), h('i'), h('i'), h('i')),
+      h('p', {}, mode === 'essay' ? '조각들을 갈아 글로 엮는 중이에요' : '결이 맞는 아이디어를 찾는 중이에요'),
+      h('p', { class: 'muted small' }, '30초쯤 걸릴 수 있어요')));
+}
+
+async function callAi(mode) {
+  const { data, error } = await sb.functions.invoke('ai', {
+    body: { mode, itemIds: ai.sources.map((it) => it.id), direction: ai.direction.trim() },
+  });
+  if (error) {
+    let msg = error.message;
+    try {
+      const body = await error.context.json();
+      msg = body.message || body.error || msg;
+    } catch { /* 본문 없음 */ }
+    throw new Error(msg);
+  }
+  return data;
+}
+
+async function runAi(mode) {
+  if (ai.busy) return;
+  ai.busy = true;
+  renderAiLoading(mode);
+  try {
+    const data = await callAi(mode);
+    if (!aiDlg.open) return;
+    if (mode === 'essay') renderEssay(data.essay);
+    else renderIdeas(data.ideas || []);
+  } catch (err) {
+    console.error(err);
+    if (!aiDlg.open) return;
+    $('#aiBody').replaceChildren(
+      h('div', { class: 'ai-error' },
+        h('p', { class: 'empty-title' }, '맷돌이 멈췄어요'),
+        h('p', { class: 'muted' }, err.message),
+        h('div', { class: 'panel-actions' },
+          h('button', { type: 'button', class: 'btn', onclick: renderAiSetup }, '돌아가기'),
+          h('button', { type: 'button', class: 'btn primary', onclick: () => runAi(mode) }, '다시 해 보기'))));
+  } finally {
+    ai.busy = false;
+  }
+}
+
+async function saveTextItem({ title, body }, linkTo) {
+  const { data, error } = await sb.from('items')
+    .insert({ kind: 'text', title, body, folder_id: currentFolderId() }).select().single();
+  if (error) { fail('저장하지 못했어요', error); return null; }
+  state.items.unshift(data);
+  await addLinks(linkTo.map((id) => [data.id, id]), 'ai');
+  render();
+  return data;
+}
+
+function renderEssay(essay) {
+  const saveBtn = h('button', {
+    type: 'button', class: 'btn primary',
+    onclick: async () => {
+      saveBtn.disabled = true;
+      const saved = await saveTextItem(essay, ai.sources.map((it) => it.id));
+      if (saved) { saveBtn.textContent = '저장했어요'; toast('글로 저장하고 조각들과 이었어요'); }
+      else saveBtn.disabled = false;
+    },
+  }, '글로 저장');
+  $('#aiBody').replaceChildren(
+    h('article', { class: 'essay' },
+      h('h2', { class: 'essay-title' }, essay.title),
+      h('div', { class: 'essay-body' }, essay.body)),
+    h('div', { class: 'ai-result-actions' },
+      h('button', { type: 'button', class: 'btn', onclick: renderAiSetup }, '방향 바꾸기'),
+      h('button', {
+        type: 'button', class: 'btn',
+        onclick: async () => {
+          try { await navigator.clipboard.writeText(`${essay.title}\n\n${essay.body}`); toast('복사했어요'); }
+          catch { toast('복사하지 못했어요', true); }
+        },
+      }, '복사'),
+      h('div', { class: 'spacer' }),
+      saveBtn),
+  );
+  $('#aiBody').scrollTop = 0;
+}
+
+function renderIdeas(ideas) {
+  const byId = new Map(state.items.map((it) => [it.id, it]));
+  const sourceIds = ai.sources.map((it) => it.id);
+  const addOne = async (idea, btn) => {
+    if (btn.disabled) return;
+    btn.disabled = true;
+    const related = (idea.related || []).filter((id) => byId.has(id));
+    const saved = await saveTextItem(idea, related.length ? related : sourceIds);
+    if (saved) { btn.textContent = '추가함'; btn.classList.add('done'); }
+    else btn.disabled = false;
+  };
+
+  const rows = ideas.map((idea) => {
+    const btn = h('button', { type: 'button', class: 'btn sm-btn', onclick: () => addOne(idea, btn) }, '추가');
+    const related = (idea.related || []).map((id) => byId.get(id)).filter(Boolean);
+    return {
+      idea, btn,
+      el: h('article', { class: 'idea' },
+        h('div', { class: 'idea-head' }, h('h3', {}, idea.title), btn),
+        h('p', { class: 'idea-body' }, idea.body),
+        related.length ? h('div', { class: 'idea-from' }, h('span', { class: 'muted small' }, '이어진 조각'), sourceChips(related, 6)) : null),
+    };
+  });
+
+  $('#aiBody').replaceChildren(
+    h('div', { class: 'ai-result-actions top' },
+      h('p', { class: 'ai-lede' }, `아이디어 ${ideas.length}개를 찾았어요. 추가하면 글 조각이 되고 원래 조각들과 이어져요.`),
+      h('div', { class: 'spacer' }),
+      h('button', { type: 'button', class: 'btn', onclick: renderAiSetup }, '다시'),
+      h('button', {
+        type: 'button', class: 'btn primary',
+        onclick: async (e) => {
+          e.currentTarget.disabled = true;
+          for (const r of rows) await addOne(r.idea, r.btn);
+          toast('모두 추가했어요');
+        },
+      }, '모두 추가')),
+    h('div', { class: 'ideas' }, rows.map((r) => r.el)),
+  );
+  $('#aiBody').scrollTop = 0;
+}
+
+$('#aiBtn').addEventListener('click', openAi);
+$('#aiClearTray').addEventListener('click', () => {
+  state.tray.clear();
+  updateTrayUI();
+  $('#aiClearTray').hidden = true;
+  if (!ai.busy) {
+    const { fromTray, items } = aiSources();
+    ai.sources = items;
+    ai.fromTray = fromTray;
+    if (items.length) renderAiSetup();
+    else aiDlg.close();
+  }
+});
 
 /* ---------- 레이아웃: 서랍, 추가 메뉴, 끌어놓기 ---------- */
 

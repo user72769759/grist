@@ -72,6 +72,18 @@
           </button>
         </div>
         <div class="spacer"></div>
+        <div class="mode-toggle" role="group" aria-label="보기 방식">
+          <button type="button" data-mode="graph" aria-label="망으로 보기" title="망으로 보기">
+            <svg viewBox="0 0 24 24"><circle cx="6" cy="7" r="2.2"/><circle cx="18" cy="6" r="2.2"/><circle cx="12" cy="18" r="2.2"/><path d="M8 7.5l8-1M7.2 9l3.8 7M16.9 8l-3.8 8"/></svg>
+          </button>
+          <button type="button" data-mode="grid" aria-label="카드로 보기" title="카드로 보기">
+            <svg viewBox="0 0 24 24"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg>
+          </button>
+        </div>
+        <button id="aiBtn" class="btn mill-btn" type="button" title="담은 조각으로 에세이를 쓰거나 비슷한 아이디어 찾기">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2"/><path d="M12 4v6M12 14v6"/></svg>
+          <span class="desktop-only">맷돌</span><span id="trayCount" class="tray-count" hidden></span>
+        </button>
         <div class="add-actions desktop-only">
           <button id="newTextBtn" class="btn" type="button">
             <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>글 쓰기
@@ -85,6 +97,20 @@
       <div id="filters" class="filters" role="tablist" aria-label="종류"></div>
 
       <section id="grid" class="grid" aria-live="polite"></section>
+
+      <section id="graphWrap" class="graph-wrap" hidden>
+        <div id="graph" class="graph"></div>
+        <div class="graph-ui graph-tools">
+          <button id="graphZoomIn" class="icon-btn" type="button" aria-label="확대"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+          <button id="graphZoomOut" class="icon-btn" type="button" aria-label="축소"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+          <button id="graphFit" class="icon-btn" type="button" aria-label="전체 보기"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+        </div>
+        <div id="linkHint" class="graph-ui link-hint" hidden>
+          <span>이을 조각을 누르세요</span>
+          <button id="linkCancel" class="link-btn" type="button">그만</button>
+        </div>
+        <div id="graphPanel" class="graph-ui graph-panel" hidden></div>
+      </section>
       <div id="empty" class="empty" hidden></div>
 
       <div id="dropOverlay" class="drop-overlay" hidden>
@@ -160,6 +186,21 @@
         <div class="spacer"></div>
         <button type="button" id="viewerDelete" class="btn danger-ghost">삭제</button>
       </footer>
+    </div>
+  </dialog>
+
+  <!-- 맷돌: AI -->
+  <dialog id="aiDialog" class="sheet ai-sheet">
+    <div class="sheet-inner">
+      <header class="sheet-head">
+        <button type="button" class="icon-btn" data-dismiss aria-label="닫기">
+          <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+        <span class="tag tag-mill">맷돌</span>
+        <div class="spacer"></div>
+        <button type="button" id="aiClearTray" class="link-btn small">담은 것 비우기</button>
+      </header>
+      <div id="aiBody" class="sheet-body ai-body"></div>
     </div>
   </dialog>
 
