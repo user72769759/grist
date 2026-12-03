@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f2efe7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#151410" media="(prefers-color-scheme: dark)">
+  <title>grist</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231c1a16'/%3E%3Ccircle cx='16' cy='16' r='5' fill='%23c4602f'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+  <link rel="stylesheet" href="css/style.css">
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <!-- 처음 불러오는 동안 -->
+  <div id="boot" class="boot"><span class="brand">grist<i></i></span></div>
+
+  <!-- 로그인 -->
+  <section id="auth" class="auth" hidden>
+    <form id="authForm" class="auth-card" novalidate>
+      <h1 class="brand brand-lg">grist<i></i></h1>
+      <p class="auth-lede">글, 사진, 영상, 음악으로 떠오른 생각을 쌓아 두는 곳</p>
+      <label class="field">
+        <span>이메일</span>
+        <input id="authEmail" type="email" autocomplete="email" required>
+      </label>
+      <label class="field">
+        <span>비밀번호</span>
+        <input id="authPassword" type="password" autocomplete="current-password" minlength="6" required>
+      </label>
+      <p id="authMsg" class="auth-msg" hidden></p>
+      <button id="authSubmit" class="btn primary block" type="submit">로그인</button>
+      <button id="authToggle" class="link-btn" type="button">처음이에요 · 가입하기</button>
+    </form>
+  </section>
+
+  <!-- 앱 -->
+  <div id="app" class="app" hidden>
+    <aside id="sidebar" class="sidebar">
+      <div class="sidebar-head">
+        <span class="brand">grist<i></i></span>
+      </div>
+      <nav class="nav" aria-label="폴더">
+        <div id="navFixed" class="nav-group"></div>
+        <div class="nav-label">
+          <span>폴더</span>
+          <button id="newFolderBtn" class="icon-btn sm" type="button" aria-label="새 폴더" title="새 폴더">
+            <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+        </div>
+        <div id="folderList" class="nav-group"></div>
+      </nav>
+      <div class="sidebar-foot">
+        <span id="userEmail" class="muted small ellipsis"></span>
+        <button id="signOutBtn" class="link-btn small" type="button">로그아웃</button>
+      </div>
+    </aside>
+    <div id="scrim" class="scrim"></div>
+
+    <main id="main" class="main">
+      <header class="topbar">
+        <button id="menuBtn" class="icon-btn mobile-only" type="button" aria-label="폴더 열기">
+          <svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+        </button>
+        <h1 id="viewTitle" class="view-title"></h1>
+        <div id="folderActions" class="folder-actions" hidden>
+          <button id="renameFolderBtn" class="icon-btn" type="button" aria-label="폴더 이름 바꾸기" title="이름 바꾸기">
+            <svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4"/></svg>
+          </button>
+          <button id="deleteFolderBtn" class="icon-btn" type="button" aria-label="폴더 삭제" title="폴더 삭제">
+            <svg viewBox="0 0 24 24"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg>
+          </button>
+        </div>
+        <div class="spacer"></div>
+        <div class="add-actions desktop-only">
+          <button id="newTextBtn" class="btn" type="button">
+            <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>글 쓰기
+          </button>
+          <label for="fileInput" class="btn primary">
+            <svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg>올리기
+          </label>
+        </div>
+      </header>
+
+      <div id="filters" class="filters" role="tablist" aria-label="종류"></div>
+
+      <section id="grid" class="grid" aria-live="polite"></section>
+      <div id="empty" class="empty" hidden></div>
+
+      <div id="dropOverlay" class="drop-overlay" hidden>
+        <div>여기에 놓으면 올려요</div>
+      </div>
+    </main>
+
+    <!-- 모바일 추가 버튼 -->
+    <div class="fab-wrap mobile-only">
+      <div id="addMenu" class="add-menu" hidden>
+        <button id="fabText" type="button">
+          <svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16v4z"/></svg>글 쓰기
+        </button>
+        <label for="fileInput">
+          <svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg>사진·영상·음악 올리기
+        </label>
+      </div>
+      <button id="fab" class="fab" type="button" aria-label="추가" aria-expanded="false">
+        <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+    </div>
+
+    <input id="fileInput" type="file" multiple accept="image/*,video/*,audio/*" hidden>
+  </div>
+
+  <!-- 글 편집 -->
+  <dialog id="editorDialog" class="sheet">
+    <form id="editorForm" class="sheet-inner">
+      <header class="sheet-head">
+        <button type="button" class="icon-btn" data-dismiss aria-label="닫기">
+          <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+        <span class="tag">글</span>
+        <div class="spacer"></div>
+        <button type="submit" id="editorSave" class="btn primary">저장</button>
+      </header>
+      <div class="sheet-body editor-body">
+        <input id="editorTitle" class="title-input" placeholder="제목" maxlength="200" autocomplete="off">
+        <textarea id="editorText" class="editor-text" placeholder="떠오른 생각을 적어 두세요"></textarea>
+      </div>
+      <footer class="sheet-foot">
+        <button type="button" id="editorMove" class="chip-btn">
+          <svg viewBox="0 0 24 24"><path d="M3 7h6l2 2h10v10H3z"/></svg><span id="editorFolder"></span>
+        </button>
+        <div class="spacer"></div>
+        <button type="button" id="editorDelete" class="btn danger-ghost">삭제</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- 이미지·영상·음악 보기 -->
+  <dialog id="viewerDialog" class="sheet viewer">
+    <div class="sheet-inner">
+      <header class="sheet-head">
+        <button type="button" class="icon-btn" data-dismiss aria-label="닫기">
+          <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+        <span id="viewerKind" class="tag"></span>
+        <div class="spacer"></div>
+        <button type="button" id="viewerDownload" class="btn">
+          <svg viewBox="0 0 24 24"><path d="M12 4v12M7 11l5 5 5-5M5 20h14"/></svg>원본
+        </button>
+      </header>
+      <div id="viewerStage" class="stage"></div>
+      <div class="sheet-body viewer-info">
+        <input id="viewerTitle" class="title-input" placeholder="제목" maxlength="200" autocomplete="off">
+        <p id="viewerMeta" class="muted small"></p>
+      </div>
+      <footer class="sheet-foot">
+        <button type="button" id="viewerMove" class="chip-btn">
+          <svg viewBox="0 0 24 24"><path d="M3 7h6l2 2h10v10H3z"/></svg><span id="viewerFolder"></span>
+        </button>
+        <div class="spacer"></div>
+        <button type="button" id="viewerDelete" class="btn danger-ghost">삭제</button>
+      </footer>
+    </div>
+  </dialog>
+
+  <!-- 폴더 고르기 -->
+  <dialog id="moveDialog" class="modal">
+    <div class="modal-inner">
+      <h2 class="modal-title">어느 폴더로 옮길까요?</h2>
+      <div id="moveList" class="move-list"></div>
+      <div class="modal-actions">
+        <button type="button" class="btn" data-dismiss>취소</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 확인·입력 -->
+  <dialog id="askDialog" class="modal">
+    <form id="askForm" class="modal-inner">
+      <h2 id="askTitle" class="modal-title"></h2>
+      <p id="askMessage" class="modal-msg"></p>
+      <input id="askInput" class="text-input" autocomplete="off" maxlength="100">
+      <div id="askActions" class="modal-actions"></div>
+    </form>
+  </dialog>
+
+  <div id="progress" class="progress" hidden>
+    <div class="progress-bar"><i id="progressFill"></i></div>
+    <span id="progressText"></span>
+  </div>
+  <div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>
